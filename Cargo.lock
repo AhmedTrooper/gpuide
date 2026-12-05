@@ -5062,6 +5062,8 @@ dependencies = [
  "gpui-platform-gpui-unofficial",
  "gpui-unofficial",
  "gpuikit",
+ "ide-core",
+ "ide-vcs",
  "sys-locale",
 ]
 

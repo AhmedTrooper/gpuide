@@ -1,0 +1,245 @@
+mod repository;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement,
+    PathPromptOptions, Render, Styled, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, actions, px,
+    size,
+};
+use gpuikit::a11y::{FocusNext, FocusPrevious};
+use gpuikit::elements::{
+    button::Button, field::field, loading_indicator::loading_indicator, text_field::TextField, typography::text,
+};
+use gpuikit::input::{InputState, InputStateEvent, SubmitOn};
+use gpuikit::layout::{h_stack, v_stack};
+use gpuikit::theme::{ActiveTheme, Themeable};
+use gpuikit::traits::disableable::Disableable;
+use gpuikit::traits::labelable::Labelable;
+use ide_core::CancellationToken;
+
+use crate::platform::text::Texts;
+
+actions!(vcs, [CancelClone]);
+
+type OnCloned = Box<dyn FnOnce(PathBuf, &mut App)>;
+
+pub(crate) fn bind(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", CancelClone, Some("CloneRepository")),
+        KeyBinding::new("tab", FocusNext, Some("CloneRepository > Input")),
+        KeyBinding::new("shift-tab", FocusPrevious, Some("CloneRepository > Input")),
+    ]);
+}
+
+pub(crate) fn open(
+    texts: &'static Texts,
+    on_cloned: impl FnOnce(PathBuf, &mut App) + 'static,
+    cx: &mut App,
+) -> Result<WindowHandle<CloneRepository>, String> {
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions { title: Some(texts.get_from_vcs.into()), ..Default::default() }),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(560.), px(320.)), cx))),
+        window_min_size: Some(size(px(400.), px(300.))),
+        is_minimizable: false,
+        ..Default::default()
+    };
+    cx.open_window(options, |window, cx| cx.new(|cx| CloneRepository::new(texts, Box::new(on_cloned), window, cx)))
+        .map_err(|error| error.to_string())
+}
+
+struct RunningClone {
+    cancel: CancellationToken,
+    progress: Arc<Mutex<String>>,
+}
+
+pub(crate) struct CloneRepository {
+    texts: &'static Texts,
+    url: Entity<InputState>,
+    directory: Entity<InputState>,
+    browsing: bool,
+    running: Option<RunningClone>,
+    error: Option<String>,
+    on_cloned: Option<OnCloned>,
+}
+
+impl CloneRepository {
+    fn new(texts: &'static Texts, on_cloned: OnCloned, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let url = cx.new(|cx| InputState::new_singleline(cx).submit_on(SubmitOn::Enter));
+        let directory = cx.new(|cx| InputState::new_singleline(cx).submit_on(SubmitOn::Enter));
+        for input in [&url, &directory] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+            cx.subscribe_in(input, window, |form, _, event: &InputStateEvent, window, cx| {
+                if matches!(event, InputStateEvent::Submit) {
+                    form.run(window, cx);
+                }
+            })
+            .detach();
+        }
+        window.focus(&url.focus_handle(cx), cx);
+        Self { texts, url, directory, browsing: false, running: None, error: None, on_cloned: Some(on_cloned) }
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.browsing || self.running.is_some() {
+            return;
+        }
+        self.browsing = true;
+        self.error = None;
+        cx.notify();
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(self.texts.browse.into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let choice = picker.await.map_err(|error| error.to_string()).and_then(|choice| {
+                choice.map(|paths| paths.and_then(|paths| paths.into_iter().next())).map_err(|error| error.to_string())
+            });
+            let _ = view.update_in(cx, |form, window, cx| {
+                form.browsing = false;
+                match choice {
+                    Ok(Some(parent)) => {
+                        let url = form.url.read(cx).content();
+                        let destination = parent.join(repository::folder_name(url));
+                        form.directory.update(cx, |state, cx| state.set_content(destination.to_string_lossy(), cx));
+                    }
+                    Ok(None) => {}
+                    Err(error) => form.error = Some(error),
+                }
+                window.focus(&form.directory.focus_handle(cx), cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn request(&self, cx: &App) -> Option<repository::CloneRequest> {
+        repository::CloneRequest::new(self.url.read(cx).content(), self.directory.read(cx).content())
+    }
+
+    fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_some() || self.browsing {
+            return;
+        }
+        let Some(request) = self.request(cx) else {
+            return;
+        };
+        self.error = None;
+        let cancel = CancellationToken::new();
+        let progress = Arc::new(Mutex::new(String::new()));
+        self.running = Some(RunningClone { cancel: cancel.clone(), progress: progress.clone() });
+        cx.notify();
+
+        let operation = cx.background_executor().spawn(async move {
+            repository::execute(request, &cancel, &|line| {
+                if let Ok(mut progress) = progress.lock() {
+                    *progress = line.trim().to_owned();
+                }
+            })
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = operation.await;
+            let _ = view.update_in(cx, |form, window, cx| {
+                let cancelled = form.running.take().is_some_and(|run| run.cancel.is_cancelled());
+                match result {
+                    Ok(path) => {
+                        if let Some(on_cloned) = form.on_cloned.take() {
+                            on_cloned(path, cx);
+                        }
+                        window.remove_window();
+                    }
+                    Err(_) if cancelled => form.error = Some(form.texts.clone_cancelled.into()),
+                    Err(error) => form.error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel(&mut self, window: &mut Window) {
+        if let Some(run) = &self.running {
+            run.cancel.cancel();
+        } else {
+            window.remove_window();
+        }
+    }
+}
+
+impl Drop for CloneRepository {
+    fn drop(&mut self) {
+        if let Some(run) = &self.running {
+            run.cancel.cancel();
+        }
+    }
+}
+
+impl Render for CloneRepository {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let texts = self.texts;
+        let busy = self.running.is_some() || self.browsing;
+        let mut form = v_stack()
+            .gap_3()
+            .child(
+                field("clone-url")
+                    .label(texts.repository_url)
+                    .child(TextField::new(&self.url, cx).full_width(true).disabled(busy)),
+            )
+            .child(
+                h_stack()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                        v_stack().flex_1().min_w_0().child(
+                            field("clone-directory")
+                                .label(texts.clone_directory)
+                                .child(TextField::new(&self.directory, cx).full_width(true).disabled(busy)),
+                        ),
+                    )
+                    .child(
+                        Button::new("browse", texts.browse)
+                            .disabled(busy)
+                            .on_click(cx.listener(|form, _, window, cx| form.browse(window, cx))),
+                    ),
+            );
+        if let Some(run) = &self.running {
+            let progress = run.progress.try_lock().map(|line| line.clone()).unwrap_or_default();
+            let status = if progress.is_empty() { texts.cloning.to_owned() } else { progress };
+            form = form.child(
+                h_stack().items_center().gap_2().child(loading_indicator()).child(text(status).muted().truncate(true)),
+            );
+        }
+        if let Some(error) = &self.error {
+            form = form.child(text(error.clone()).destructive());
+        }
+
+        v_stack()
+            .size_full()
+            .p_4()
+            .gap_3()
+            .bg(cx.theme().surface())
+            .key_context("CloneRepository")
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+            .on_action(cx.listener(|form, _: &CancelClone, window, _| form.cancel(window)))
+            .child(form)
+            .child(h_stack().flex_1())
+            .child(
+                h_stack()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("clone", texts.clone_action)
+                            .disabled(busy || self.request(cx).is_none())
+                            .on_click(cx.listener(|form, _, window, cx| form.run(window, cx))),
+                    )
+                    .child(
+                        Button::new("cancel", texts.cancel)
+                            .on_click(cx.listener(|form, _, window, _| form.cancel(window))),
+                    ),
+            )
+    }
+}

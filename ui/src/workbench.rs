@@ -3,17 +3,20 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement,
-    PathPromptOptions, Render, Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions,
-    actions, px, size,
+    PathPromptOptions, Render, Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
+    WindowOptions, actions, px, size,
 };
 use gpuikit::elements::{
     button::Button,
     typography::{h4, text},
 };
-use gpuikit::layout::{justified_row, v_stack};
+use gpuikit::layout::{h_stack, justified_row, v_stack};
 use gpuikit::theme::{ActiveTheme, Themeable};
 
-use crate::features::welcome;
+use crate::features::{
+    clone_repository::{self, CloneRepository},
+    welcome,
+};
 use crate::platform::text::Texts;
 use crate::platform::theme;
 use crate::platform::window::{CUSTOM_TITLE_BAR, title_bar};
@@ -21,8 +24,10 @@ use crate::platform::window::{CUSTOM_TITLE_BAR, title_bar};
 const APP_NAME: &str = "OpenIDEA";
 
 actions!(file, [OpenProject]);
+actions!(vcs, [Clone]);
 
 pub(crate) fn open(project: Option<PathBuf>, texts: &'static Texts, cx: &mut App) {
+    clone_repository::bind(cx);
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-alt-shift-o", OpenProject, None)]);
     }
@@ -48,6 +53,7 @@ struct Workbench {
     open_button: FocusHandle,
     opening: bool,
     open_error: Option<String>,
+    clone_window: Option<WindowHandle<CloneRepository>>,
 }
 
 impl Workbench {
@@ -58,14 +64,26 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Self {
         window.set_window_title(APP_NAME);
-        let mut workbench =
-            Self { texts, project: None, open_button: cx.focus_handle(), opening: false, open_error: None };
+        let mut workbench = Self {
+            texts,
+            project: None,
+            open_button: cx.focus_handle(),
+            opening: false,
+            open_error: None,
+            clone_window: None,
+        };
         cx.observe_window_appearance(window, |_, window, cx| {
             theme::install(window.appearance(), cx);
             cx.notify();
         })
         .detach();
         cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|workbench, cx| {
+            if let Some(clone_window) = workbench.clone_window.take() {
+                let _ = clone_window.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
         if let Some(path) = initial_project {
             workbench.select_project(std::future::ready(Ok(Some(path))), window, cx);
         } else {
@@ -95,6 +113,36 @@ impl Workbench {
             window,
             cx,
         );
+    }
+
+    fn clone_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opening
+            || self
+                .clone_window
+                .as_ref()
+                .is_some_and(|handle| handle.update(cx, |_, window, _| window.activate_window()).is_ok())
+        {
+            return;
+        }
+        let Some(parent) = window.window_handle().downcast::<Self>() else {
+            return;
+        };
+        self.open_error = None;
+        let result = clone_repository::open(
+            self.texts,
+            move |path, cx| {
+                let _ = parent.update(cx, |workbench, window, cx| {
+                    window.activate_window();
+                    workbench.select_project(std::future::ready(Ok(Some(path))), window, cx);
+                });
+            },
+            cx,
+        );
+        match result {
+            Ok(handle) => self.clone_window = Some(handle),
+            Err(error) => self.open_error = Some(error),
+        }
+        cx.notify();
     }
 
     fn select_project(
@@ -145,12 +193,17 @@ impl Render for Workbench {
             .disabled(self.opening)
             .focus_handle(self.open_button.clone())
             .on_click(cx.listener(|workbench, _, window, cx| workbench.choose_project(window, cx)));
+        let actions = h_stack().gap_2().items_center().flex_wrap().child(button).child(
+            Button::new("clone-repository", self.texts.clone_repository)
+                .disabled(self.opening)
+                .on_click(cx.listener(|workbench, _, window, cx| workbench.clone_repository(window, cx))),
+        );
         let content = if let Some(project) = &self.project {
             let title = project.file_name().unwrap_or(project.as_os_str()).to_string_lossy().into_owned();
             let mut content = v_stack()
                 .p_4()
                 .gap_2()
-                .child(justified_row(h4(title).truncate(true), button).gap_2().items_center().flex_none())
+                .child(justified_row(h4(title).truncate(true), actions).gap_2().items_center().flex_none())
                 .child(text(project.display().to_string()).muted().truncate(true));
             if let Some(error) = &self.open_error {
                 content = content
@@ -159,13 +212,14 @@ impl Render for Workbench {
             }
             content.into_any_element()
         } else {
-            welcome::view(self.texts, button, self.open_error.as_deref()).into_any_element()
+            welcome::view(self.texts, actions, self.open_error.as_deref()).into_any_element()
         };
 
         let mut frame = v_stack()
             .size_full()
             .bg(cx.theme().bg())
-            .on_action(cx.listener(|workbench, _: &OpenProject, window, cx| workbench.choose_project(window, cx)));
+            .on_action(cx.listener(|workbench, _: &OpenProject, window, cx| workbench.choose_project(window, cx)))
+            .on_action(cx.listener(|workbench, _: &Clone, window, cx| workbench.clone_repository(window, cx)));
         if CUSTOM_TITLE_BAR {
             let title = self.project.as_ref().map_or_else(
                 || self.texts.welcome.into(),

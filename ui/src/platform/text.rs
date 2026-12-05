@@ -10,6 +10,15 @@ pub(crate) struct Texts {
     pub minimize_window: &'static str,
     pub maximize_window: &'static str,
     pub restore_window: &'static str,
+    pub clone_repository: &'static str,
+    pub get_from_vcs: &'static str,
+    pub repository_url: &'static str,
+    pub clone_directory: &'static str,
+    pub browse: &'static str,
+    pub clone_action: &'static str,
+    pub cancel: &'static str,
+    pub cloning: &'static str,
+    pub clone_cancelled: &'static str,
 }
 
 const EN: Texts = Texts {
@@ -24,6 +33,15 @@ const EN: Texts = Texts {
     minimize_window: "Minimize",
     maximize_window: "Maximize",
     restore_window: "Restore",
+    clone_repository: "Clone Repository",
+    get_from_vcs: "Get from Version Control",
+    repository_url: "Repository URL",
+    clone_directory: "Directory",
+    browse: "Browse…",
+    clone_action: "Clone",
+    cancel: "Cancel",
+    cloning: "Cloning…",
+    clone_cancelled: "Clone cancelled",
 };
 
 const ZH: Texts = Texts {
@@ -38,6 +56,15 @@ const ZH: Texts = Texts {
     minimize_window: "最小化",
     maximize_window: "最大化",
     restore_window: "还原",
+    clone_repository: "克隆仓库",
+    get_from_vcs: "从版本控制获取",
+    repository_url: "仓库 URL",
+    clone_directory: "目录",
+    browse: "浏览…",
+    clone_action: "克隆",
+    cancel: "取消",
+    cloning: "正在克隆…",
+    clone_cancelled: "克隆已取消",
 };
 
 pub(crate) fn for_system_locale() -> &'static Texts {
