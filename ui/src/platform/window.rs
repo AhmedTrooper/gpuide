@@ -12,6 +12,12 @@ use super::text::Texts;
 
 pub(crate) const CUSTOM_TITLE_BAR: bool = !cfg!(target_os = "macos");
 
+pub(crate) fn shows_title_bar(window: &Window) -> bool {
+    CUSTOM_TITLE_BAR
+        && (!cfg!(any(target_os = "linux", target_os = "freebsd"))
+            || matches!(window.window_decorations(), gpui::Decorations::Client { .. }))
+}
+
 pub(crate) fn title_bar(title: SharedString, texts: &Texts, window: &Window, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let layout = button_layout(cx);

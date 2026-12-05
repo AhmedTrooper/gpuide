@@ -19,7 +19,7 @@ use crate::features::{
 };
 use crate::platform::text::Texts;
 use crate::platform::theme;
-use crate::platform::window::{CUSTOM_TITLE_BAR, title_bar};
+use crate::platform::window::{CUSTOM_TITLE_BAR, shows_title_bar, title_bar};
 
 const APP_NAME: &str = "OpenIDEA";
 
@@ -64,6 +64,9 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Self {
         window.set_window_title(APP_NAME);
+        if CUSTOM_TITLE_BAR {
+            window.request_decorations(WindowDecorations::Client);
+        }
         let mut workbench = Self {
             texts,
             project: None,
@@ -78,6 +81,7 @@ impl Workbench {
         })
         .detach();
         cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_bounds(window, |_, _, cx| cx.notify()).detach();
         cx.on_release(|workbench, cx| {
             if let Some(clone_window) = workbench.clone_window.take() {
                 let _ = clone_window.update(cx, |_, window, _| window.remove_window());
@@ -220,7 +224,7 @@ impl Render for Workbench {
             .bg(cx.theme().bg())
             .on_action(cx.listener(|workbench, _: &OpenProject, window, cx| workbench.choose_project(window, cx)))
             .on_action(cx.listener(|workbench, _: &Clone, window, cx| workbench.clone_repository(window, cx)));
-        if CUSTOM_TITLE_BAR {
+        if shows_title_bar(window) {
             let title = self.project.as_ref().map_or_else(
                 || self.texts.welcome.into(),
                 |path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned().into(),
