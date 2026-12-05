@@ -10,7 +10,8 @@ use gpui::{
 };
 use gpuikit::a11y::{FocusNext, FocusPrevious};
 use gpuikit::elements::{
-    button::Button, field::field, loading_indicator::loading_indicator, text_field::TextField, typography::text,
+    button::Button, checkbox::Checkbox, field::field, loading_indicator::loading_indicator, text_field::TextField,
+    typography::text,
 };
 use gpuikit::input::{InputState, InputStateEvent, SubmitOn};
 use gpuikit::layout::{h_stack, v_stack};
@@ -18,6 +19,7 @@ use gpuikit::theme::{ActiveTheme, Themeable};
 use gpuikit::traits::disableable::Disableable;
 use gpuikit::traits::labelable::Labelable;
 use ide_core::CancellationToken;
+use repository::{CloneRequest, InvalidClone};
 
 use crate::platform::text::Texts;
 
@@ -58,6 +60,8 @@ pub(crate) struct CloneRepository {
     texts: &'static Texts,
     url: Entity<InputState>,
     directory: Entity<InputState>,
+    shallow: Entity<Checkbox>,
+    depth: Entity<InputState>,
     browsing: bool,
     running: Option<RunningClone>,
     error: Option<String>,
@@ -68,7 +72,14 @@ impl CloneRepository {
     fn new(texts: &'static Texts, on_cloned: OnCloned, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let url = cx.new(|cx| InputState::new_singleline(cx).submit_on(SubmitOn::Enter));
         let directory = cx.new(|cx| InputState::new_singleline(cx).submit_on(SubmitOn::Enter));
-        for input in [&url, &directory] {
+        let shallow = cx.new(|_| Checkbox::new("shallow", false).label(texts.shallow_clone));
+        let depth = cx.new(|cx| {
+            let mut input = InputState::new_singleline(cx).submit_on(SubmitOn::Enter);
+            input.set_content_silent("1", cx);
+            input
+        });
+        cx.observe(&shallow, |_, _, cx| cx.notify()).detach();
+        for input in [&url, &directory, &depth] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
             cx.subscribe_in(input, window, |form, _, event: &InputStateEvent, window, cx| {
                 if matches!(event, InputStateEvent::Submit) {
@@ -78,7 +89,17 @@ impl CloneRepository {
             .detach();
         }
         window.focus(&url.focus_handle(cx), cx);
-        Self { texts, url, directory, browsing: false, running: None, error: None, on_cloned: Some(on_cloned) }
+        Self {
+            texts,
+            url,
+            directory,
+            shallow,
+            depth,
+            browsing: false,
+            running: None,
+            error: None,
+            on_cloned: Some(on_cloned),
+        }
     }
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -116,15 +137,27 @@ impl CloneRepository {
         .detach();
     }
 
-    fn request(&self, cx: &App) -> Option<repository::CloneRequest> {
-        repository::CloneRequest::new(self.url.read(cx).content(), self.directory.read(cx).content())
+    fn request(&self, cx: &App) -> Result<CloneRequest, InvalidClone> {
+        let depth = self.shallow.read(cx).is_checked().then(|| self.depth.read(cx).content());
+        CloneRequest::new(self.url.read(cx).content(), self.directory.read(cx).content(), depth)
+    }
+
+    fn validation_message(&self, error: InvalidClone) -> &'static str {
+        match error {
+            InvalidClone::MissingUrl => self.texts.enter_repo_url,
+            InvalidClone::UrlWhitespace => self.texts.repo_url_spaces,
+            InvalidClone::InvalidUrl => self.texts.invalid_repo_url,
+            InvalidClone::MissingDirectory => self.texts.choose_clone_dir,
+            InvalidClone::RelativeDirectory => self.texts.absolute_clone_dir,
+            InvalidClone::InvalidDepth => self.texts.invalid_clone_depth,
+        }
     }
 
     fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.running.is_some() || self.browsing {
             return;
         }
-        let Some(request) = self.request(cx) else {
+        let Ok(request) = self.request(cx) else {
             return;
         };
         self.error = None;
@@ -181,6 +214,8 @@ impl Render for CloneRepository {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let texts = self.texts;
         let busy = self.running.is_some() || self.browsing;
+        let invalid = self.request(cx).err();
+        let can_clone = invalid.is_none() && !busy;
         let mut form = v_stack()
             .gap_3()
             .child(
@@ -204,6 +239,29 @@ impl Render for CloneRepository {
                             .disabled(busy)
                             .on_click(cx.listener(|form, _, window, cx| form.browse(window, cx))),
                     ),
+            )
+            .child(
+                h_stack()
+                    .items_center()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(field("shallow-clone").disabled(busy).child(self.shallow.clone()))
+                    .child(
+                        h_stack()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                v_stack().w(px(84.)).child(
+                                    field("clone-depth").child(
+                                        TextField::new(&self.depth, cx)
+                                            .placeholder(texts.clone_depth)
+                                            .full_width(true)
+                                            .disabled(busy || !self.shallow.read(cx).is_checked()),
+                                    ),
+                                ),
+                            )
+                            .child(text(texts.commits)),
+                    ),
             );
         if let Some(run) = &self.running {
             let progress = run.progress.try_lock().map(|line| line.clone()).unwrap_or_default();
@@ -214,6 +272,11 @@ impl Render for CloneRepository {
         }
         if let Some(error) = &self.error {
             form = form.child(text(error.clone()).destructive());
+        } else if !busy
+            && !self.url.read(cx).content().trim().is_empty()
+            && let Some(error) = invalid
+        {
+            form = form.child(text(self.validation_message(error)).muted());
         }
 
         v_stack()
@@ -233,7 +296,7 @@ impl Render for CloneRepository {
                     .justify_end()
                     .child(
                         Button::new("clone", texts.clone_action)
-                            .disabled(busy || self.request(cx).is_none())
+                            .disabled(!can_clone)
                             .on_click(cx.listener(|form, _, window, cx| form.run(window, cx))),
                     )
                     .child(

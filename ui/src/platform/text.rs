@@ -19,6 +19,15 @@ pub(crate) struct Texts {
     pub cancel: &'static str,
     pub cloning: &'static str,
     pub clone_cancelled: &'static str,
+    pub shallow_clone: &'static str,
+    pub clone_depth: &'static str,
+    pub commits: &'static str,
+    pub enter_repo_url: &'static str,
+    pub repo_url_spaces: &'static str,
+    pub invalid_repo_url: &'static str,
+    pub choose_clone_dir: &'static str,
+    pub absolute_clone_dir: &'static str,
+    pub invalid_clone_depth: &'static str,
 }
 
 const EN: Texts = Texts {
@@ -42,6 +51,15 @@ const EN: Texts = Texts {
     cancel: "Cancel",
     cloning: "Cloning…",
     clone_cancelled: "Clone cancelled",
+    shallow_clone: "Shallow clone with a history truncated to",
+    clone_depth: "Clone depth",
+    commits: "commits",
+    enter_repo_url: "Enter a repository URL",
+    repo_url_spaces: "The URL must not contain spaces",
+    invalid_repo_url: "Invalid repository URL",
+    choose_clone_dir: "Choose a directory",
+    absolute_clone_dir: "The directory must be an absolute path",
+    invalid_clone_depth: "Enter a positive number of commits",
 };
 
 const ZH: Texts = Texts {
@@ -65,6 +83,15 @@ const ZH: Texts = Texts {
     cancel: "取消",
     cloning: "正在克隆…",
     clone_cancelled: "克隆已取消",
+    shallow_clone: "浅克隆，将历史记录截断至",
+    clone_depth: "克隆深度",
+    commits: "次提交",
+    enter_repo_url: "请输入仓库 URL",
+    repo_url_spaces: "URL 不能包含空格",
+    invalid_repo_url: "无效的仓库 URL",
+    choose_clone_dir: "请选择目录",
+    absolute_clone_dir: "目录必须是绝对路径",
+    invalid_clone_depth: "请输入正整数提交数",
 };
 
 pub(crate) fn for_system_locale() -> &'static Texts {
