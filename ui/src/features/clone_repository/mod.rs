@@ -1,10 +1,10 @@
 mod history;
 mod layout;
+mod progress;
 mod recent_urls;
 mod repository;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement,
@@ -17,7 +17,6 @@ use gpuikit::elements::{
     checkbox::Checkbox,
     field::field,
     form::{FormContext, WithFormContext},
-    loading_indicator::loading_indicator,
     popover::{PopoverChanged, PopoverState},
     scroll_area::scroll_area,
     text_field::{Adornment, TextField},
@@ -30,7 +29,9 @@ use gpuikit::traits::control_sized::ControlSized;
 use gpuikit::traits::disableable::Disableable;
 use history::CloneHistory;
 use ide_core::CancellationToken;
+use progress::CloneProgress;
 use repository::{CloneRequest, InvalidClone};
+use tokio::sync::watch;
 
 use crate::platform::text::Texts;
 
@@ -73,7 +74,7 @@ pub(crate) fn open(
 
 struct RunningClone {
     cancel: CancellationToken,
-    progress: Arc<Mutex<String>>,
+    progress: CloneProgress,
 }
 
 pub(crate) struct CloneRepository {
@@ -270,18 +271,33 @@ impl CloneRepository {
         self.close_recent_urls(cx);
         self.error = None;
         let cancel = CancellationToken::new();
-        let progress = Arc::new(Mutex::new(String::new()));
-        self.running = Some(RunningClone { cancel: cancel.clone(), progress: progress.clone() });
+        self.running = Some(RunningClone { cancel: cancel.clone(), progress: CloneProgress::default() });
         cx.notify();
 
+        // Git can emit many updates per frame; only the latest pending status is relevant.
+        let (report, mut updates) = watch::channel(CloneProgress::default());
         let operation = cx.background_executor().spawn(async move {
             repository::execute(request, &cancel, &|line| {
-                if let Ok(mut progress) = progress.lock() {
-                    *progress = line.trim().to_owned();
+                if let Some(progress) = CloneProgress::from_line(line) {
+                    report.send_replace(progress);
                 }
             })
         });
         cx.spawn_in(window, async move |view, cx| {
+            while updates.changed().await.is_ok() {
+                let progress = updates.borrow_and_update().clone();
+                if view
+                    .update_in(cx, |form, _, cx| {
+                        if let Some(run) = &mut form.running {
+                            run.progress = progress;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
             let result = operation.await;
             let _ = view.update_in(cx, |form, window, cx| {
                 let cancelled = form.running.take().is_some_and(|run| run.cancel.is_cancelled());
@@ -392,15 +408,8 @@ impl Render for CloneRepository {
                     ),
             );
         if let Some(run) = &self.running {
-            let progress = run.progress.try_lock().map(|line| line.clone()).unwrap_or_default();
-            let status = if progress.is_empty() { texts.cloning.to_owned() } else { progress };
             form = form.child(
-                h_stack()
-                    .pl(px(layout::FIELD_INDENT))
-                    .items_center()
-                    .gap_2()
-                    .child(loading_indicator())
-                    .child(text(status).muted().truncate(true)),
+                v_stack().pl(px(layout::FIELD_INDENT)).child(run.progress.view(texts.clone_progress, texts.cloning)),
             );
         }
         if let Some(error) = &self.error {
