@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement,
@@ -134,6 +134,7 @@ impl Workbench {
         self.open_error = None;
         let result = clone_repository::open(
             self.texts,
+            self.project.as_deref().and_then(Path::parent).map(Path::to_path_buf),
             move |path, cx| {
                 let _ = parent.update(cx, |workbench, window, cx| {
                     window.activate_window();

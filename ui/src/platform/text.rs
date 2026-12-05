@@ -31,6 +31,9 @@ pub(crate) struct Texts {
     pub choose_clone_dir: &'static str,
     pub absolute_clone_dir: &'static str,
     pub invalid_clone_depth: &'static str,
+    pub recent_repo_urls: &'static str,
+    pub no_recent_repo_urls: &'static str,
+    pub pick_clone_parent: &'static str,
 }
 
 const EN: Texts = Texts {
@@ -66,6 +69,9 @@ const EN: Texts = Texts {
     choose_clone_dir: "Choose a directory",
     absolute_clone_dir: "The directory must be an absolute path",
     invalid_clone_depth: "Enter a positive number of commits",
+    recent_repo_urls: "Recent repository URLs",
+    no_recent_repo_urls: "No recent repository URLs",
+    pick_clone_parent: "Directory to Clone Into",
 };
 
 const ZH: Texts = Texts {
@@ -101,6 +107,9 @@ const ZH: Texts = Texts {
     choose_clone_dir: "请选择目录",
     absolute_clone_dir: "目录必须是绝对路径",
     invalid_clone_depth: "请输入正整数提交数",
+    recent_repo_urls: "最近使用的仓库 URL",
+    no_recent_repo_urls: "没有最近使用的仓库 URL",
+    pick_clone_parent: "克隆到的目录",
 };
 
 pub(crate) fn for_system_locale() -> &'static Texts {

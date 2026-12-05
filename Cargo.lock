@@ -5059,12 +5059,16 @@ dependencies = [
 name = "gpuide"
 version = "0.1.57"
 dependencies = [
+ "dirs 6.0.0",
  "gpui-platform-gpui-unofficial",
  "gpui-unofficial",
  "gpuikit",
  "ide-core",
  "ide-vcs",
+ "serde",
+ "serde_json",
  "sys-locale",
+ "tempfile",
 ]
 
 [[package]]

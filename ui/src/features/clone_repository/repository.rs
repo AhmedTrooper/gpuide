@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use ide_core::{CancellationToken, IdeResult};
 
+use super::history::CloneHistory;
+
 pub(super) struct CloneRequest {
     url: String,
     destination: PathBuf,
@@ -54,17 +56,24 @@ fn parse_depth(value: &str) -> Result<u32, InvalidClone> {
 
 pub(super) fn folder_name(url: &str) -> String {
     let url = url.trim().split(['?', '#']).next().unwrap_or_default().trim_end_matches(['/', '\\']);
+    let url = url
+        .rsplit_once('.')
+        .filter(|(_, extension)| extension.eq_ignore_ascii_case("git"))
+        .map_or(url, |(base, _)| base)
+        .trim_end_matches(['/', '\\']);
     let name = url.rsplit(['/', '\\', ':']).next().unwrap_or_default();
-    let name = name.strip_suffix(".git").unwrap_or(name);
-    name.chars()
-        .map(
-            |character| {
-                if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.') { character } else { '-' }
-            },
-        )
-        .collect::<String>()
-        .trim_start_matches(['.', '-'])
-        .to_owned()
+    let mut folder = String::new();
+    let mut replacing = false;
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.') {
+            folder.push(character);
+            replacing = false;
+        } else if !replacing {
+            folder.push('-');
+            replacing = true;
+        }
+    }
+    folder.trim_start_matches(['.', '-']).to_owned()
 }
 
 pub(super) fn execute(
@@ -73,6 +82,7 @@ pub(super) fn execute(
     progress: &dyn Fn(String),
 ) -> IdeResult<PathBuf> {
     ide_vcs::clone(&request.url, &request.destination, request.depth, false, cancel, progress)?;
+    CloneHistory::remember(&request.url, &request.destination);
     Ok(request.destination)
 }
 
@@ -87,5 +97,14 @@ mod tests {
         for invalid in ["", "0", "-1", "+1", "1.0", "1e2", "4294967296"] {
             assert_eq!(parse_depth(invalid), Err(InvalidClone::InvalidDepth), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn suggests_the_same_names_as_the_legacy_clone_form() {
+        assert_eq!(folder_name("https://example.test/team/my-repo.GIT/?ref=main"), "my-repo");
+        assert_eq!(folder_name("git@example.test:team/repo"), "repo");
+        assert_eq!(folder_name("file:///tmp/.folder+++name.git"), "folder-name");
+        assert_eq!(folder_name("file:///tmp/repo++"), "repo-");
+        assert_eq!(folder_name(""), "");
     }
 }

@@ -1,4 +1,6 @@
+mod history;
 mod layout;
+mod recent_urls;
 mod repository;
 
 use std::path::PathBuf;
@@ -16,8 +18,9 @@ use gpuikit::elements::{
     field::field,
     form::{FormContext, WithFormContext},
     loading_indicator::loading_indicator,
+    popover::{PopoverChanged, PopoverState},
     scroll_area::scroll_area,
-    text_field::TextField,
+    text_field::{Adornment, TextField},
     typography::text,
 };
 use gpuikit::input::{InputState, InputStateEvent, SubmitOn};
@@ -25,6 +28,7 @@ use gpuikit::layout::{h_stack, v_stack};
 use gpuikit::theme::{ActiveTheme, Themeable};
 use gpuikit::traits::control_sized::ControlSized;
 use gpuikit::traits::disableable::Disableable;
+use history::CloneHistory;
 use ide_core::CancellationToken;
 use repository::{CloneRequest, InvalidClone};
 
@@ -37,6 +41,7 @@ type OnCloned = Box<dyn FnOnce(PathBuf, &mut App)>;
 pub(crate) fn bind(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CancelClone, Some("CloneRepository")),
+        KeyBinding::new("escape", CancelClone, Some("CloneRepository > Input")),
         KeyBinding::new("secondary-w", CancelClone, Some("CloneRepository")),
         KeyBinding::new("tab", FocusNext, Some("CloneRepository > Input")),
         KeyBinding::new("shift-tab", FocusPrevious, Some("CloneRepository > Input")),
@@ -45,6 +50,7 @@ pub(crate) fn bind(cx: &mut App) {
 
 pub(crate) fn open(
     texts: &'static Texts,
+    fallback_parent: Option<PathBuf>,
     on_cloned: impl FnOnce(PathBuf, &mut App) + 'static,
     cx: &mut App,
 ) -> Result<WindowHandle<CloneRepository>, String> {
@@ -59,8 +65,10 @@ pub(crate) fn open(
         is_minimizable: false,
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| cx.new(|cx| CloneRepository::new(texts, Box::new(on_cloned), window, cx)))
-        .map_err(|error| error.to_string())
+    cx.open_window(options, |window, cx| {
+        cx.new(|cx| CloneRepository::new(texts, fallback_parent, Box::new(on_cloned), window, cx))
+    })
+    .map_err(|error| error.to_string())
 }
 
 struct RunningClone {
@@ -74,6 +82,9 @@ pub(crate) struct CloneRepository {
     directory: Entity<InputState>,
     shallow: Entity<Checkbox>,
     depth: Entity<InputState>,
+    parent: Option<PathBuf>,
+    directory_edited: bool,
+    recent_menu: Option<Entity<PopoverState>>,
     browsing: bool,
     running: Option<RunningClone>,
     error: Option<String>,
@@ -81,7 +92,13 @@ pub(crate) struct CloneRepository {
 }
 
 impl CloneRepository {
-    fn new(texts: &'static Texts, on_cloned: OnCloned, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        texts: &'static Texts,
+        fallback_parent: Option<PathBuf>,
+        on_cloned: OnCloned,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let url = cx.new(|cx| InputState::new_singleline(cx).submit_on(SubmitOn::Enter));
         let directory = cx.new(|cx| InputState::new_singleline(cx).submit_on(SubmitOn::Enter));
         let shallow = cx.new(|_| Checkbox::new("shallow", false).label(texts.shallow_clone));
@@ -93,13 +110,47 @@ impl CloneRepository {
         cx.observe(&shallow, |_, _, cx| cx.notify()).detach();
         for input in [&url, &directory, &depth] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
-            cx.subscribe_in(input, window, |form, _, event: &InputStateEvent, window, cx| {
-                if matches!(event, InputStateEvent::Submit) {
-                    form.run(window, cx);
+            cx.subscribe_in(input, window, |form, source, event: &InputStateEvent, window, cx| match event {
+                InputStateEvent::Submit => form.run(window, cx),
+                InputStateEvent::TextChanged if source.entity_id() == form.url.entity_id() => {
+                    form.suggest_directory(cx)
                 }
+                InputStateEvent::TextChanged if source.entity_id() == form.directory.entity_id() => {
+                    form.directory_edited = true
+                }
+                _ => {}
             })
             .detach();
         }
+        let history = cx.background_executor().spawn(async { CloneHistory::load() });
+        cx.spawn_in(window, async move |view, cx| {
+            let history = history.await;
+            let _ = view.update_in(cx, |form, window, cx| {
+                if form.parent.is_none() {
+                    form.parent = history.parent.or(fallback_parent);
+                    form.suggest_directory(cx);
+                }
+                if !history.urls.is_empty() {
+                    let menu = recent_urls::menu(history.urls, texts.recent_repo_urls, cx);
+                    cx.subscribe_in(&menu, window, |form, _, event: &PopoverChanged, window, cx| {
+                        if !event.open && form.running.is_none() && !form.browsing {
+                            let url = form.url.focus_handle(cx);
+                            let directory = form.directory.focus_handle(cx);
+                            let depth = form.depth.focus_handle(cx);
+                            window.defer(cx, move |window, cx| {
+                                if !directory.is_focused(window) && !depth.is_focused(window) {
+                                    window.focus(&url, cx);
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                    form.recent_menu = Some(menu);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         window.focus(&url.focus_handle(cx), cx);
         Self {
             texts,
@@ -107,10 +158,53 @@ impl CloneRepository {
             directory,
             shallow,
             depth,
+            parent: None,
+            directory_edited: false,
+            recent_menu: None,
             browsing: false,
             running: None,
             error: None,
             on_cloned: Some(on_cloned),
+        }
+    }
+
+    fn suggest_directory(&mut self, cx: &mut Context<Self>) {
+        if self.directory_edited || self.running.is_some() {
+            return;
+        }
+        let name = repository::folder_name(self.url.read(cx).content());
+        let destination = match &self.parent {
+            Some(parent) if name.is_empty() => parent.clone(),
+            Some(parent) => parent.join(name),
+            None => PathBuf::from(name),
+        };
+        self.directory.update(cx, |state, cx| state.set_content_silent(destination.to_string_lossy(), cx));
+    }
+
+    fn choose_recent_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_recent_urls(cx);
+        self.url.update(cx, |state, cx| state.set_content_silent(url, cx));
+        self.suggest_directory(cx);
+        window.focus(&self.url.focus_handle(cx), cx);
+    }
+
+    fn toggle_recent_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.browsing
+            && self.running.is_none()
+            && let Some(menu) = &self.recent_menu
+        {
+            menu.update(cx, |menu, cx| menu.toggle(window, cx));
+        }
+    }
+
+    fn close_recent_urls(&self, cx: &mut Context<Self>) -> bool {
+        if let Some(menu) = &self.recent_menu
+            && menu.read(cx).is_open()
+        {
+            menu.update(cx, |menu, cx| menu.close(cx));
+            true
+        } else {
+            false
         }
     }
 
@@ -120,12 +214,13 @@ impl CloneRepository {
         }
         self.browsing = true;
         self.error = None;
+        self.close_recent_urls(cx);
         cx.notify();
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(self.texts.browse.into()),
+            prompt: Some(self.texts.pick_clone_parent.into()),
         });
         cx.spawn_in(window, async move |view, cx| {
             let choice = picker.await.map_err(|error| error.to_string()).and_then(|choice| {
@@ -135,9 +230,9 @@ impl CloneRepository {
                 form.browsing = false;
                 match choice {
                     Ok(Some(parent)) => {
-                        let url = form.url.read(cx).content();
-                        let destination = parent.join(repository::folder_name(url));
-                        form.directory.update(cx, |state, cx| state.set_content(destination.to_string_lossy(), cx));
+                        form.parent = Some(parent);
+                        form.directory_edited = false;
+                        form.suggest_directory(cx);
                     }
                     Ok(None) => {}
                     Err(error) => form.error = Some(error),
@@ -172,6 +267,7 @@ impl CloneRepository {
         let Ok(request) = self.request(cx) else {
             return;
         };
+        self.close_recent_urls(cx);
         self.error = None;
         let cancel = CancellationToken::new();
         let progress = Arc::new(Mutex::new(String::new()));
@@ -205,8 +301,10 @@ impl CloneRepository {
         .detach();
     }
 
-    fn cancel(&mut self, window: &mut Window) {
-        if let Some(run) = &self.running {
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_recent_urls(cx) {
+            window.focus(&self.url.focus_handle(cx), cx);
+        } else if let Some(run) = &self.running {
             run.cancel.cancel();
         } else {
             window.remove_window();
@@ -229,6 +327,11 @@ impl Render for CloneRepository {
         let busy = self.running.is_some() || self.browsing;
         let invalid = self.request(cx).err();
         let can_clone = invalid.is_none() && !busy;
+        let url_history = match &self.recent_menu {
+            Some(menu) if !busy => Adornment::element(menu.clone()),
+            Some(_) => Adornment::element(recent_urls::arrow(texts.recent_repo_urls, None)),
+            None => Adornment::element(recent_urls::arrow(texts.no_recent_repo_urls, None)),
+        };
         let mut form = v_stack()
             .p_4()
             .gap_3()
@@ -240,6 +343,7 @@ impl Render for CloneRepository {
                 TextField::new(&self.url, cx)
                     .large()
                     .placeholder("https://github.com/user/repository.git")
+                    .suffix(url_history)
                     .full_width(true)
                     .disabled(busy),
             ))
@@ -313,8 +417,9 @@ impl Render for CloneRepository {
             .large()
             .disabled(!can_clone)
             .on_click(cx.listener(|form, _, window, cx| form.run(window, cx)));
-        let cancel =
-            Button::new("cancel", texts.cancel).large().on_click(cx.listener(|form, _, window, _| form.cancel(window)));
+        let cancel = Button::new("cancel", texts.cancel)
+            .large()
+            .on_click(cx.listener(|form, _, window, cx| form.cancel(window, cx)));
         let buttons = if cfg!(target_os = "macos") { [cancel, clone] } else { [clone, cancel] };
         let main = v_stack()
             .flex_1()
@@ -328,7 +433,7 @@ impl Render for CloneRepository {
             .key_context("CloneRepository")
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-            .on_action(cx.listener(|form, _: &CancelClone, window, _| form.cancel(window)))
+            .on_action(cx.listener(|form, _: &CancelClone, window, cx| form.cancel(window, cx)))
             .child(h_stack().size_full().child(sources).child(main))
     }
 }

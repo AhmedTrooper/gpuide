@@ -7,10 +7,14 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+dirs.workspace = true
 # gpuikit 0.9.0 targets these APIs; newer gpui-unofficial releases break them.
 gpui = { package = "gpui-unofficial", version = "=1.14.2" }
 gpui_platform = { package = "gpui-platform-gpui-unofficial", version = "=1.14.2", features = ["font-kit"] }
 gpuikit = "0.9.0"
 ide-core.workspace = true
 ide-vcs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sys-locale = "0.3"
+tempfile.workspace = true
