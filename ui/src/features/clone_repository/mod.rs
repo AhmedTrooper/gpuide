@@ -89,6 +89,7 @@ pub(crate) struct CloneRepository {
     browsing: bool,
     running: Option<RunningClone>,
     error: Option<String>,
+    https_retry: Option<String>,
     on_cloned: Option<OnCloned>,
 }
 
@@ -165,6 +166,7 @@ impl CloneRepository {
             browsing: false,
             running: None,
             error: None,
+            https_retry: None,
             on_cloned: Some(on_cloned),
         }
     }
@@ -246,8 +248,17 @@ impl CloneRepository {
     }
 
     fn request(&self, cx: &App) -> Result<CloneRequest, InvalidClone> {
+        self.request_for_url(self.url.read(cx).content(), cx)
+    }
+
+    fn request_for_url(&self, url: &str, cx: &App) -> Result<CloneRequest, InvalidClone> {
         let depth = self.shallow.read(cx).is_checked().then(|| self.depth.read(cx).content());
-        CloneRequest::new(self.url.read(cx).content(), self.directory.read(cx).content(), depth)
+        CloneRequest::new(url, self.directory.read(cx).content(), depth)
+    }
+
+    fn retry_url(&self, cx: &App) -> Option<&str> {
+        let retry = self.https_retry.as_deref()?;
+        (repository::https_clone_url(self.url.read(cx).content()).as_deref() == Some(retry)).then_some(retry)
     }
 
     fn validation_message(&self, error: InvalidClone) -> &'static str {
@@ -262,14 +273,28 @@ impl CloneRepository {
     }
 
     fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running.is_some() || self.browsing {
-            return;
-        }
         let Ok(request) = self.request(cx) else {
             return;
         };
+        self.start_clone(request, window, cx);
+    }
+
+    fn retry_with_https(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(url) = self.retry_url(cx)
+            && let Ok(request) = self.request_for_url(url, cx)
+        {
+            self.start_clone(request, window, cx);
+        }
+    }
+
+    fn start_clone(&mut self, request: CloneRequest, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_some() || self.browsing {
+            return;
+        }
         self.close_recent_urls(cx);
         self.error = None;
+        self.https_retry = None;
+        let https_retry = request.https_retry_url();
         let cancel = CancellationToken::new();
         self.running = Some(RunningClone { cancel: cancel.clone(), progress: CloneProgress::default() });
         cx.notify();
@@ -309,7 +334,11 @@ impl CloneRepository {
                         window.remove_window();
                     }
                     Err(_) if cancelled => form.error = Some(form.texts.clone_cancelled.into()),
-                    Err(error) => form.error = Some(error.to_string()),
+                    Err(error) => {
+                        let message = error.message;
+                        form.https_retry = https_retry.filter(|_| repository::is_ssh_access_error(&message));
+                        form.error = Some(message);
+                    }
                 }
                 cx.notify();
             });
@@ -413,7 +442,29 @@ impl Render for CloneRepository {
             );
         }
         if let Some(error) = &self.error {
-            form = form.child(v_stack().pl(px(layout::FIELD_INDENT)).child(text(error.clone()).destructive()));
+            // The legacy clone feedback uses the small text size and 1.5 line height.
+            let theme = cx.theme();
+            let mut feedback = v_stack()
+                .pl(px(layout::FIELD_INDENT))
+                .gap_2()
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .child(v_stack().text_color(theme.danger()).child(error.clone()));
+            if !busy && let Some(url) = self.retry_url(cx) {
+                feedback = feedback.child(
+                    v_stack()
+                        .items_start()
+                        .gap_2()
+                        .child(v_stack().w_full().text_color(theme.fg_muted()).child(texts.ssh_retry_hint))
+                        .child(
+                            Button::new("clone-with-https", texts.clone_with_https)
+                                .small()
+                                .disabled(self.request_for_url(url, cx).is_err())
+                                .on_click(cx.listener(|form, _, window, cx| form.retry_with_https(window, cx))),
+                        ),
+                );
+            }
+            form = form.child(feedback);
         } else if !busy
             && !self.url.read(cx).content().trim().is_empty()
             && let Some(error) = invalid

@@ -43,6 +43,10 @@ impl CloneRequest {
         let depth = shallow_depth.map(parse_depth).transpose()?;
         Ok(Self { url: url.to_owned(), destination, depth })
     }
+
+    pub(super) fn https_retry_url(&self) -> Option<String> {
+        https_clone_url(&self.url)
+    }
 }
 
 fn parse_depth(value: &str) -> Result<u32, InvalidClone> {
@@ -76,6 +80,60 @@ pub(super) fn folder_name(url: &str) -> String {
     folder.trim_start_matches(['.', '-']).to_owned()
 }
 
+/// Only offer a different transport for hosts where both forms identify the same repository.
+pub(super) fn https_clone_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (host, path) = if let Some((scheme, location)) = url.split_once("://") {
+        if !scheme.eq_ignore_ascii_case("ssh") {
+            return None;
+        }
+        let (authority, path) = location.split_once('/')?;
+        let host_and_port = if let Some((user, address)) = authority.split_once('@') {
+            if !valid_ssh_user(user) {
+                return None;
+            }
+            address
+        } else {
+            authority
+        };
+        let host = if let Some((host, port)) = host_and_port.split_once(':') {
+            if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            host
+        } else {
+            host_and_port
+        };
+        (host, path)
+    } else {
+        let (user, location) = url.split_once('@')?;
+        if !valid_ssh_user(user) {
+            return None;
+        }
+        location.split_once(':')?
+    };
+    let host = host.to_ascii_lowercase();
+    let path = path.trim_start_matches('/');
+    if path.is_empty() || !matches!(host.as_str(), "github.com" | "gitlab.com" | "bitbucket.org" | "codeberg.org") {
+        return None;
+    }
+    Some(format!("https://{host}/{path}"))
+}
+
+fn valid_ssh_user(user: &str) -> bool {
+    !user.is_empty() && user.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+pub(super) fn is_ssh_access_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    ["repository not found", "permission denied (publickey", "could not read from remote repository"]
+        .into_iter()
+        .any(|reason| message.contains(reason))
+}
+
 pub(super) fn execute(
     request: CloneRequest,
     cancel: &CancellationToken,
@@ -106,5 +164,37 @@ mod tests {
         assert_eq!(folder_name("file:///tmp/.folder+++name.git"), "folder-name");
         assert_eq!(folder_name("file:///tmp/repo++"), "repo-");
         assert_eq!(folder_name(""), "");
+    }
+
+    #[test]
+    fn retries_supported_ssh_urls_over_https() {
+        for (ssh, https) in [
+            ("git@github.com:team/repo.git", "https://github.com/team/repo.git"),
+            (" ssh://git@GitLab.com:2222//team/repo ", "https://gitlab.com/team/repo"),
+            ("ssh://bitbucket.org/team/repo", "https://bitbucket.org/team/repo"),
+            ("user.name@codeberg.org:/team/repo", "https://codeberg.org/team/repo"),
+        ] {
+            assert_eq!(https_clone_url(ssh).as_deref(), Some(https), "{ssh}");
+        }
+        for url in [
+            "https://github.com/team/repo.git",
+            "git@github.com.example.test:team/repo.git",
+            "ssh://git@github.com:invalid/team/repo.git",
+            "ssh://git@github.com:/team/repo.git",
+            "ssh://git@github.com@other.test/team/repo.git",
+            "git@github.com:/",
+        ] {
+            assert_eq!(https_clone_url(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn identifies_the_legacy_ssh_retry_errors() {
+        for reason in
+            ["Repository NOT FOUND", "Permission denied (publickey).", "fatal: Could not read from remote repository."]
+        {
+            assert!(is_ssh_access_error(reason), "{reason}");
+        }
+        assert!(!is_ssh_access_error("destination path already exists"));
     }
 }
