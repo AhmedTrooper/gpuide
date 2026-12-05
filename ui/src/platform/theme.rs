@@ -17,6 +17,7 @@ pub(crate) fn install(appearance: WindowAppearance, cx: &mut App) {
                 parse_hex("#3871e1"),
             );
             theme.fg_muted_color = Some(parse_hex("#6c707e"));
+            theme.surface_secondary_color = Some(parse_hex("#f7f8f9"));
             theme
         }
         WindowAppearance::Dark | WindowAppearance::VibrantDark => {
@@ -30,6 +31,7 @@ pub(crate) fn install(appearance: WindowAppearance, cx: &mut App) {
                 parse_hex("#3871e1"),
             );
             theme.fg_muted_color = Some(parse_hex("#8c8f95"));
+            theme.surface_secondary_color = Some(parse_hex("#26282c"));
             theme
         }
     };

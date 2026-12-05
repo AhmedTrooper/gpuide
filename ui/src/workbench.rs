@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement,
-    PathPromptOptions, Render, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, px, size,
+    PathPromptOptions, Render, Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions,
+    actions, px, size,
 };
 use gpuikit::elements::{
     button::Button,
@@ -15,6 +16,7 @@ use gpuikit::theme::{ActiveTheme, Themeable};
 use crate::features::welcome;
 use crate::platform::text::Texts;
 use crate::platform::theme;
+use crate::platform::window::{CUSTOM_TITLE_BAR, title_bar};
 
 const APP_NAME: &str = "OpenIDEA";
 
@@ -26,7 +28,8 @@ pub(crate) fn open(project: Option<PathBuf>, texts: &'static Texts, cx: &mut App
     }
     let options = WindowOptions {
         app_id: Some("gpuide".to_owned()),
-        titlebar: Some(TitlebarOptions { title: Some(APP_NAME.into()), ..Default::default() }),
+        titlebar: (!CUSTOM_TITLE_BAR).then(|| TitlebarOptions { title: Some(APP_NAME.into()), ..Default::default() }),
+        window_decorations: CUSTOM_TITLE_BAR.then_some(WindowDecorations::Client),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(820.), px(520.)), cx))),
         window_min_size: Some(size(px(320.), px(240.))),
         ..Default::default()
@@ -54,6 +57,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        window.set_window_title(APP_NAME);
         let mut workbench =
             Self { texts, project: None, open_button: cx.focus_handle(), opening: false, open_error: None };
         cx.observe_window_appearance(window, |_, window, cx| {
@@ -61,6 +65,7 @@ impl Workbench {
             cx.notify();
         })
         .detach();
+        cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()).detach();
         if let Some(path) = initial_project {
             workbench.select_project(std::future::ready(Ok(Some(path))), window, cx);
         } else {
@@ -135,7 +140,7 @@ impl Workbench {
 }
 
 impl Render for Workbench {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let button = Button::new("open-project", if self.opening { self.texts.opening } else { self.texts.open })
             .disabled(self.opening)
             .focus_handle(self.open_button.clone())
@@ -157,11 +162,21 @@ impl Render for Workbench {
             welcome::view(self.texts, button, self.open_error.as_deref()).into_any_element()
         };
 
-        v_stack()
+        let mut frame = v_stack()
             .size_full()
-            .p(px(6.))
             .bg(cx.theme().bg())
-            .on_action(cx.listener(|workbench, _: &OpenProject, window, cx| workbench.choose_project(window, cx)))
-            .child(v_stack().size_full().rounded(px(10.)).overflow_hidden().bg(cx.theme().surface()).child(content))
+            .on_action(cx.listener(|workbench, _: &OpenProject, window, cx| workbench.choose_project(window, cx)));
+        if CUSTOM_TITLE_BAR {
+            let title = self.project.as_ref().map_or_else(
+                || self.texts.welcome.into(),
+                |path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned().into(),
+            );
+            frame = frame.child(title_bar(title, self.texts, window, cx));
+        }
+        frame.child(
+            v_stack().flex_1().min_h_0().p(px(6.)).child(
+                v_stack().size_full().rounded(px(10.)).overflow_hidden().bg(cx.theme().surface()).child(content),
+            ),
+        )
     }
 }
