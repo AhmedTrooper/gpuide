@@ -2,6 +2,7 @@
 
 These rules apply to everyone, and to any coding agent working on their behalf.
 Project layout, coding rules, commands, checks and the evidence a PR needs are in [AGENTS.md](AGENTS.md).
+For the native GPUI port, also follow [ui/AGENTS.md](ui/AGENTS.md) and [COMMIT_RULES.md](COMMIT_RULES.md).
 
 ## Issues
 
@@ -30,9 +31,10 @@ Project layout, coding rules, commands, checks and the evidence a PR needs are i
   feature, copy-only and non-visual changes don't; write "No visible change" and say what
   you checked instead. [AGENTS.md](AGENTS.md#issues--prs) lists the evidence for each kind of
   change (tests, smoke output, perf numbers, real-machine logs…).
-- Changes to what users see follow [DESIGN.md](DESIGN.md) and the existing UI: tokens,
-  `src/ui/` primitives, both themes, keyboard access. Restructuring a layout or navigation
-  needs a maintainer's decision first.
+- Changes to what users see follow [DESIGN.md](DESIGN.md): tokens, both themes, and keyboard access.
+  The existing UI uses `src/ui/` primitives. The native port must use version-matched `gpuikit`
+  components and layout helpers; any raw GPUI fallback needs a verified component gap.
+  Restructuring a layout or navigation needs a maintainer's decision first.
 - If a change needs a product decision you can't make, ask in the issue and stop
   rather than guessing.
 

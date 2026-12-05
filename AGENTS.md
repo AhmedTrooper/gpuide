@@ -5,8 +5,20 @@ Visual style: rounded content islands on a grey frame, low-contrast greys, one c
 Islands Light is the default theme. `src/styles/tokens.css` is the source of truth for colours
 and metrics; `DESIGN.md` and `PRODUCT.md` describe the design system and who the product is for.
 
+## Native GPUI port
+
+- Work in `ui/`. The existing TypeScript UI and Tauri shell are read-only for this port.
+- **Use the native components and layout helpers from `gpuikit` 0.9.0.** Before writing a control or
+  container, check the resolved version's docs or Cargo registry source. Use `gpui::div()` and other
+  low-level GPUI UI elements only if no suitable `gpuikit` component or composition exists, and
+  document the missing capability.
+- Follow [ui/AGENTS.md](ui/AGENTS.md) for component selection and [COMMIT_RULES.md](COMMIT_RULES.md)
+  for review and `make precommit`. The TypeScript, CSS, and Tauri-specific UI instructions below apply
+  to the existing app.
+
 ## Layout
 
+- `ui/` — `gpuide`, the native Rust desktop UI built with `gpuikit`.
 - `crates/ide-*` — backend crates; one domain each. Depend on `ide-core` for shared
   types; never reach into another crate's internals.
 - `src-tauri/` — glue only: `state.rs` (AppState / Project), `commands/<domain>.rs`

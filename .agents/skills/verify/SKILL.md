@@ -5,6 +5,10 @@ description: Build, launch and drive the OpenIDEA desktop app through the Tauri 
 
 # Verify OpenIDEA in the running app
 
+For the native GPUI port in `ui/`, follow `ui/AGENTS.md`: verify component selection against the
+resolved `gpuikit` docs or source, then launch the native binary with `make dev`. Capture the same
+interaction and screenshot evidence below. The Tauri MCP steps apply to the existing desktop app.
+
 ## Launch
 
 - Run the app from the worktree that holds the change: `pnpm tauri dev` in the background, logging

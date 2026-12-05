@@ -1,0 +1,13 @@
+[package]
+name = "gpuide"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# gpuikit 0.9.0 targets these APIs; newer gpui-unofficial releases break them.
+gpui = { package = "gpui-unofficial", version = "=1.14.2" }
+gpui_platform = { package = "gpui-platform-gpui-unofficial", version = "=1.14.2", features = ["font-kit"] }
+gpuikit = "0.9.0"

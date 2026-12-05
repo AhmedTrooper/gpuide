@@ -24,4 +24,6 @@
 
 ## Review focus
 
-<!-- Optional: anything you want reviewers to look at closely. -->
+<!-- For a raw GPUI fallback in ui/, name the missing gpuikit capability and cite the exact
+     version's docs or registry source checked, as required by ui/AGENTS.md.
+     Otherwise optional: anything you want reviewers to look at closely. -->

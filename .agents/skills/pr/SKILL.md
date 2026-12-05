@@ -27,12 +27,14 @@ Run what CI runs for the parts you touched (`AGENTS.md` § Before opening a PR).
 one at a time. Paste the command and its result line (`test result: ok. 412 passed`,
 `Tests  87 passed`), not "tests pass".
 
+For native changes in `ui/`, run `make precommit` and follow `COMMIT_RULES.md` for additional checks.
+
 Easy to miss:
 
 | You touched                                                     | Also run                                                                             |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Any `.ts`/`.tsx`, including tests                               | `pnpm typecheck`                                                                     |
-| A feature's UI                                                  | every spec under `e2e/` whose name contains the feature                              |
+| A feature's Tauri UI                                            | every spec under `e2e/` whose name contains the feature                              |
 | New regex in frontend code                                      | `pnpm vitest run src/platform/webkitCompatibility.test.ts`                           |
 | Text catalog keys                                               | `pnpm vitest run src/platform/locales/textCatalog.test.ts src/platform/i18n.test.ts` |
 | `tokens.css`                                                    | `pnpm gen:theme-docs`, then the full `pnpm test`                                     |
@@ -80,12 +82,15 @@ How to capture:
 For any change users can see, review it against `DESIGN.md`, `PRODUCT.md` and
 `docs/en/contribute/guidelines/ui.mdx` before taking the "after" screenshots:
 
-- Tokens only; spacing on the `--space-*` scale; icons from `src/ui/icons.tsx`; no emoji.
-- Built from `src/ui/` primitives and workbench contributions; it looks like its neighbours
-  (same row height, font size, padding, hover/selection, empty state) rather than new.
+- Native `ui/`: require the resolved `gpuikit` components and layout helpers per `ui/AGENTS.md`.
+  For each raw GPUI fallback, check the exact version's docs or registry source for a suitable kit
+  equivalent. Record the missing capability and source checked in **Review focus**.
+- Existing Tauri UI: use tokens, spacing on the `--space-*` scale, icons from `src/ui/icons.tsx`,
+  `src/ui/` primitives, and workbench contributions. Match nearby row heights, fonts, padding,
+  hover/selection, and empty states; no emoji.
 - Same action, same name, place and shortcut as elsewhere in the IDE.
 - Keyboard reachable, visible focus, focus returns sensibly; `aria-label` on icon buttons.
-- Every new string in `en.json` and `zh.json`; long translations don't break the layout.
+- For Tauri, every new string goes in `en.json` and `zh.json`. Long translations must fit either UI.
 - Light and dark, default and narrow widths all look right.
 - The Impeccable design skills can help critique and polish; they read `DESIGN.md`,
   `PRODUCT.md` and `.impeccable/`.
