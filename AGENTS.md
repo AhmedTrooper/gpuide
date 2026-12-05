@@ -8,6 +8,8 @@ and metrics; `DESIGN.md` and `PRODUCT.md` describe the design system and who the
 ## Native GPUI port
 
 - Work in `ui/`. The existing TypeScript UI and Tauri shell are read-only for this port.
+- The legacy OpenIDEA app is the reference for pixel-for-pixel UI and matching behavior. Check both
+  against the legacy app before marking any screen or flow as fully ported.
 - **Use the native components and layout helpers from `gpuikit` 0.9.0.** Before writing a control or
   container, check the resolved version's docs or Cargo registry source. Use `gpui::div()` and other
   low-level GPUI UI elements only if no suitable `gpuikit` component or composition exists, and

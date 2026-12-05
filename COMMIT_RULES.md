@@ -33,6 +33,9 @@ repository conventions and evidence requirements.
 
 - Keep each commit focused on one change. Include the tests or reproduction evidence required by
   `AGENTS.md` for new behavior and bug fixes.
+- A native UI slice reaches parity when it matches legacy OpenIDEA pixel for pixel and the same
+  interactions produce the same results. Use [ui/AGENTS.md](ui/AGENTS.md) for comparisons. A working
+  slice can be committed incrementally; identify remaining gaps before calling it fully ported.
 - Put GPUI dependencies in `ui/Cargo.toml` and keep the workspace `Cargo.lock` in sync. Limit root
   manifest changes to workspace registration or dependencies shared by the port and another crate.
 

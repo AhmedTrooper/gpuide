@@ -1,5 +1,17 @@
 # Native GPUI UI
 
+## Required: match legacy OpenIDEA
+
+- Read the matching legacy view, styles, and action handlers before porting a screen or flow. Match the
+  layout, dimensions, spacing, type, colors, icons, and control states in GPUI. The kit's default styling
+  is a starting point; adapt its supported options to the legacy reference.
+- Compare both apps at the same platform, theme, window size, display scale, and UI state. Check Islands
+  Light and Islands Dark at normal and narrow sizes. Use screenshots from both apps for visual evidence.
+- Exercise the same actions and shortcuts, focus changes, dialogs, cancellation, and empty, loading, and
+  error states that apply to the slice. Reuse the existing Rust backend through the native UI adapters.
+- Keep each commit focused. Call a slice partial until both visual and functional parity are verified;
+  record any remaining gaps in the review notes.
+
 ## Required: use `gpuikit` components
 
 1. Before adding or replacing any control or layout, check the `gpuikit` version resolved in
