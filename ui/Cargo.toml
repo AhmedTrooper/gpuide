@@ -11,3 +11,4 @@ authors.workspace = true
 gpui = { package = "gpui-unofficial", version = "=1.14.2" }
 gpui_platform = { package = "gpui-platform-gpui-unofficial", version = "=1.14.2", features = ["font-kit"] }
 gpuikit = "0.9.0"
+sys-locale = "0.3"

@@ -5062,6 +5062,7 @@ dependencies = [
  "gpui-platform-gpui-unofficial",
  "gpui-unofficial",
  "gpuikit",
+ "sys-locale",
 ]
 
 [[package]]
