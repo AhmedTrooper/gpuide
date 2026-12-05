@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{App, WindowAppearance};
+use gpui::{App, WindowAppearance, rems};
 use gpuikit::theme::{GlobalTheme, Theme, ThemeVariant, parse_hex};
 
 pub(crate) fn install(appearance: WindowAppearance, cx: &mut App) {
@@ -35,6 +35,9 @@ pub(crate) fn install(appearance: WindowAppearance, cx: &mut App) {
             theme
         }
     };
+    // The legacy full-size field and button height (--h-control).
+    theme.controls.large.height = rems(1.75);
+    theme.controls.large.radius = rems(0.25);
     theme.danger_color = Some(parse_hex("#c54e58"));
     cx.set_global(GlobalTheme(Arc::new(theme)));
 }

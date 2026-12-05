@@ -1,3 +1,4 @@
+mod layout;
 mod repository;
 
 use std::path::PathBuf;
@@ -10,14 +11,20 @@ use gpui::{
 };
 use gpuikit::a11y::{FocusNext, FocusPrevious};
 use gpuikit::elements::{
-    button::Button, checkbox::Checkbox, field::field, loading_indicator::loading_indicator, text_field::TextField,
+    button::Button,
+    checkbox::Checkbox,
+    field::field,
+    form::{FormContext, WithFormContext},
+    loading_indicator::loading_indicator,
+    scroll_area::scroll_area,
+    text_field::TextField,
     typography::text,
 };
 use gpuikit::input::{InputState, InputStateEvent, SubmitOn};
 use gpuikit::layout::{h_stack, v_stack};
 use gpuikit::theme::{ActiveTheme, Themeable};
+use gpuikit::traits::control_sized::ControlSized;
 use gpuikit::traits::disableable::Disableable;
-use gpuikit::traits::labelable::Labelable;
 use ide_core::CancellationToken;
 use repository::{CloneRequest, InvalidClone};
 
@@ -30,6 +37,7 @@ type OnCloned = Box<dyn FnOnce(PathBuf, &mut App)>;
 pub(crate) fn bind(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CancelClone, Some("CloneRepository")),
+        KeyBinding::new("secondary-w", CancelClone, Some("CloneRepository")),
         KeyBinding::new("tab", FocusNext, Some("CloneRepository > Input")),
         KeyBinding::new("shift-tab", FocusPrevious, Some("CloneRepository > Input")),
     ]);
@@ -42,8 +50,12 @@ pub(crate) fn open(
 ) -> Result<WindowHandle<CloneRepository>, String> {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions { title: Some(texts.get_from_vcs.into()), ..Default::default() }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(560.), px(320.)), cx))),
-        window_min_size: Some(size(px(400.), px(300.))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(layout::DEFAULT_SIZE.0), px(layout::DEFAULT_SIZE.1)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(layout::MIN_SIZE.0), px(layout::MIN_SIZE.1))),
         is_minimizable: false,
         ..Default::default()
     };
@@ -211,39 +223,51 @@ impl Drop for CloneRepository {
 }
 
 impl Render for CloneRepository {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let texts = self.texts;
+        let sources = layout::sources(texts, window, cx);
         let busy = self.running.is_some() || self.browsing;
         let invalid = self.request(cx).err();
         let can_clone = invalid.is_none() && !busy;
         let mut form = v_stack()
+            .p_4()
             .gap_3()
-            .child(
-                field("clone-url")
-                    .label(texts.repository_url)
-                    .child(TextField::new(&self.url, cx).full_width(true).disabled(busy)),
-            )
-            .child(
+            .child(layout::row("clone-vcs-label", texts.clone_vcs, None, text("Git")))
+            .child(layout::row(
+                "clone-url-label",
+                texts.clone_url,
+                Some(self.url.focus_handle(cx)),
+                TextField::new(&self.url, cx)
+                    .large()
+                    .placeholder("https://github.com/user/repository.git")
+                    .full_width(true)
+                    .disabled(busy),
+            ))
+            .child(layout::row(
+                "clone-directory-label",
+                texts.clone_directory,
+                Some(self.directory.focus_handle(cx)),
                 h_stack()
-                    .items_end()
+                    .items_center()
                     .gap_2()
                     .child(
-                        v_stack().flex_1().min_w_0().child(
-                            field("clone-directory")
-                                .label(texts.clone_directory)
-                                .child(TextField::new(&self.directory, cx).full_width(true).disabled(busy)),
-                        ),
+                        v_stack()
+                            .flex_1()
+                            .min_w_0()
+                            .child(TextField::new(&self.directory, cx).large().full_width(true).disabled(busy)),
                     )
                     .child(
                         Button::new("browse", texts.browse)
+                            .large()
                             .disabled(busy)
                             .on_click(cx.listener(|form, _, window, cx| form.browse(window, cx))),
                     ),
-            )
+            ))
             .child(
                 h_stack()
                     .items_center()
                     .gap_2()
+                    .pl(px(layout::FIELD_INDENT))
                     .flex_wrap()
                     .child(field("shallow-clone").disabled(busy).child(self.shallow.clone()))
                     .child(
@@ -251,14 +275,14 @@ impl Render for CloneRepository {
                             .items_center()
                             .gap_2()
                             .child(
-                                v_stack().w(px(84.)).child(
-                                    field("clone-depth").child(
-                                        TextField::new(&self.depth, cx)
-                                            .placeholder(texts.clone_depth)
-                                            .full_width(true)
-                                            .disabled(busy || !self.shallow.read(cx).is_checked()),
-                                    ),
-                                ),
+                                v_stack().w(px(84.)).child(WithFormContext::new(
+                                    FormContext::new().name(texts.clone_depth),
+                                    TextField::new(&self.depth, cx)
+                                        .large()
+                                        .placeholder(texts.clone_depth)
+                                        .full_width(true)
+                                        .disabled(busy || !self.shallow.read(cx).is_checked()),
+                                )),
                             )
                             .child(text(texts.commits)),
                     ),
@@ -267,42 +291,44 @@ impl Render for CloneRepository {
             let progress = run.progress.try_lock().map(|line| line.clone()).unwrap_or_default();
             let status = if progress.is_empty() { texts.cloning.to_owned() } else { progress };
             form = form.child(
-                h_stack().items_center().gap_2().child(loading_indicator()).child(text(status).muted().truncate(true)),
+                h_stack()
+                    .pl(px(layout::FIELD_INDENT))
+                    .items_center()
+                    .gap_2()
+                    .child(loading_indicator())
+                    .child(text(status).muted().truncate(true)),
             );
         }
         if let Some(error) = &self.error {
-            form = form.child(text(error.clone()).destructive());
+            form = form.child(v_stack().pl(px(layout::FIELD_INDENT)).child(text(error.clone()).destructive()));
         } else if !busy
             && !self.url.read(cx).content().trim().is_empty()
             && let Some(error) = invalid
         {
-            form = form.child(text(self.validation_message(error)).muted());
+            form =
+                form.child(v_stack().pl(px(layout::FIELD_INDENT)).child(text(self.validation_message(error)).muted()));
         }
+
+        let clone = Button::new("clone", texts.clone_action)
+            .large()
+            .disabled(!can_clone)
+            .on_click(cx.listener(|form, _, window, cx| form.run(window, cx)));
+        let cancel =
+            Button::new("cancel", texts.cancel).large().on_click(cx.listener(|form, _, window, _| form.cancel(window)));
+        let buttons = if cfg!(target_os = "macos") { [cancel, clone] } else { [clone, cancel] };
+        let main = v_stack()
+            .flex_1()
+            .min_w_0()
+            .child(v_stack().flex_1().min_h_0().child(scroll_area("clone-form-scroll").full_height(true).child(form)))
+            .child(h_stack().flex_none().gap_3().px_4().pt_3().pb_4().justify_end().children(buttons));
 
         v_stack()
             .size_full()
-            .p_4()
-            .gap_3()
             .bg(cx.theme().surface())
             .key_context("CloneRepository")
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|form, _: &CancelClone, window, _| form.cancel(window)))
-            .child(form)
-            .child(h_stack().flex_1())
-            .child(
-                h_stack()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("clone", texts.clone_action)
-                            .disabled(!can_clone)
-                            .on_click(cx.listener(|form, _, window, cx| form.run(window, cx))),
-                    )
-                    .child(
-                        Button::new("cancel", texts.cancel)
-                            .on_click(cx.listener(|form, _, window, _| form.cancel(window))),
-                    ),
-            )
+            .child(h_stack().size_full().child(sources).child(main))
     }
 }
